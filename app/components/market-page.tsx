@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { MarketDef } from "@/lib/markets";
 import type { MarketSnapshot, PairAnalysis } from "@/lib/types";
 import { AutoChart } from "./auto-chart";
 import { ChartUpload } from "./chart-upload";
 import { MtfPanel } from "./mtf-panel";
 import { PairCard, fmt } from "./pair-card";
+import { TradingViewChart } from "./tradingview-chart";
 
 const SNAPSHOT_REFRESH_MS = 30_000;
 const SIGNALS_REFRESH_MS = 60_000;
@@ -223,53 +224,6 @@ function Stat({ label, value }: { label: string; value: string }) {
     <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3">
       <p className="text-xs text-zinc-400">{label}</p>
       <p className="mt-0.5 truncate font-semibold tabular-nums">{value}</p>
-    </div>
-  );
-}
-
-function TradingViewChart({ symbol }: { symbol: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const container = ref.current;
-    if (!container) return;
-    const widget = document.createElement("div");
-    widget.className = "tradingview-widget-container__widget";
-    widget.style.height = "100%";
-    widget.style.width = "100%";
-    const script = document.createElement("script");
-    script.src = "https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js";
-    script.async = true;
-    script.innerHTML = JSON.stringify({
-      autosize: true,
-      symbol,
-      interval: "15",
-      timezone: "Etc/UTC",
-      theme: "dark",
-      style: "1", // candles
-      locale: "en",
-      withdateranges: true,
-      allow_symbol_change: true,
-      hide_side_toolbar: false,
-      details: true,
-      support_host: "https://www.tradingview.com",
-    });
-    container.appendChild(widget);
-    container.appendChild(script);
-    return () => {
-      container.replaceChildren();
-    };
-  }, [symbol]);
-
-  // Height lives on the outer div: TradingView's injected CSS targets
-  // .tradingview-widget-container and would override Tailwind's layered utilities.
-  return (
-    <div className="h-[70vh] min-h-[480px] w-full">
-      <div
-        ref={ref}
-        className="tradingview-widget-container"
-        style={{ height: "100%", width: "100%" }}
-      />
     </div>
   );
 }

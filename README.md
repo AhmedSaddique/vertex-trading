@@ -226,6 +226,15 @@ Dashboard par **🎯 CRT Bot** button. Yeh "CRT M15 Gold Trading Guide" wala bot
 6. Score /10 → grade A/B/C. Chart, checklist, lot size, backtest, journal (CSV),
    sound + Telegram alerts (`POST /api/crt/notify`).
 
+**Next trade plan:** price range tak pohanchne se pehle hi page batata hai: "range high
+X sweep ho kar M15 wapas andar close ho to SELL, range low Y sweep ho to BUY", har side
+ka approx entry / SL / TP / RR, price kitna door hai (ATR mein), aur kaunsa step baqi hai
+(sweep → M15 reclaim → M5 MSS/CISD → retest entry). Heads-up alert jab price range ke
+qareeb aaye, sweep kare, ya M5 confirmation ka intezar ho. Page Gold/BTC/ETH wale layout
+mein hai, upar TradingView chart (M5/M15), neeche bot ka apna chart levels ke sath.
+Har 15 second halka update (`/api/crt?view=live`, candles ke baghair); poore candles
+sirf naya M5 candle close hone par dobara aate hain.
+
 **Data:** Gold ke liye `.env.local` mein `TWELVEDATA_API_KEY` ho to real-time
 XAU/USD (free plan kaafi hai, ~300 credits/din). Key na ho to GC=F futures (Yahoo par
 ~10 minute delay) spot par anchor karke — setups late aayenge. Forex Yahoo se
@@ -236,7 +245,7 @@ news calendar nahi dekhta — high-impact USD news khud check karein.
 
 | Route | Kya deta hai |
 |-------|--------------|
-| `GET /api/crt?symbol=XAUUSD` | CRT bot: M5/M15 candles, setups, live state, backtest |
+| `GET /api/crt?symbol=XAUUSD` | CRT bot: M5/M15 candles, setups, live state, trade plan, backtest (`&view=live`: bina candles) |
 | `POST /api/crt/notify` | CRT alert Telegram par (ya console) |
 | `GET /api/signals` | sab pairs ka scan (dashboard) |
 | `GET /api/scan` | scan + Telegram alerts (cron-friendly) |
@@ -274,6 +283,7 @@ lib/crt-feed.ts               — CRT ke M5 candles (Twelve Data gold / Yahoo fo
 app/crt/page.tsx              — CRT bot page
 app/components/crt-dashboard.tsx — bot status, checklist, backtest, journal, settings
 app/components/crt-chart.tsx  — SVG chart: range box, sweep, MSS/CISD, position box
+app/components/tradingview-chart.tsx — TradingView widget (market pages + CRT)
 lib/candles.ts                — candlestick patterns
 lib/patterns.ts               — double top/bottom
 lib/signals.ts                — confluence engine + entry/SL/TP

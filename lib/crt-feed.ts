@@ -8,6 +8,7 @@
 //
 // Deep history is cached (Yahoo serves 60 days of 5-minute bars, Twelve Data 5000 bars)
 // and merged with a short tail refreshed as candles close.
+import { marketOpen } from "./crt-bot";
 import { PAIRS } from "./config";
 import { fetchLivePrice, fetchYahoo, resolveAnchor, shiftCandles } from "./data";
 import type { Candle, PairConfig } from "./types";
@@ -67,8 +68,19 @@ export interface CrtFeed {
 }
 
 const M5 = 300_000;
-const nextCloseFresh = (delay: number) => (at: number, now: number) =>
-  Math.floor((now - delay) / M5) === Math.floor((at - delay) / M5);
+/**
+ * A 5-minute tail is fresh while it already holds the candle that is forming now. If the
+ * provider had not published that candle yet when we fetched, retry after 30 s instead of
+ * sitting one candle behind until the next boundary.
+ */
+const tailFresh = (at: number, now: number, candles: Candle[]) => {
+  if (!marketOpen(now)) return now - at < 30 * 60_000; // weekend: nothing new to fetch
+  const bucket = Math.floor(now / M5) * M5;
+  const newest = candles.length ? candles[candles.length - 1].time : 0;
+  if (newest >= bucket) return true;
+  // not published yet: at most a couple of retries early in the candle, then wait for the next one
+  return at >= bucket + 45_000 || (at >= bucket && now - at < 20_000);
+};
 
 interface Cached<T> {
   at: number;
@@ -78,9 +90,13 @@ const store = new Map<string, Cached<unknown>>();
 const inflight = new Map<string, Promise<unknown>>();
 
 /** Cache with single-flight loading; serves the last good value if a refresh fails. */
-async function cached<T>(key: string, fresh: (at: number, now: number) => boolean, load: () => Promise<T>): Promise<T> {
+async function cached<T>(
+  key: string,
+  fresh: (at: number, now: number, value: T) => boolean,
+  load: () => Promise<T>,
+): Promise<T> {
   const hit = store.get(key) as Cached<T> | undefined;
-  if (hit && fresh(hit.at, Date.now())) return hit.value;
+  if (hit && fresh(hit.at, Date.now(), hit.value)) return hit.value;
   let p = inflight.get(key) as Promise<T> | undefined;
   if (!p) {
     p = load()
@@ -146,10 +162,10 @@ function mergeM5(...lists: Candle[][]): Candle[] {
 async function loadTwelveData(sym: CrtSymbol): Promise<CrtFeed> {
   const td = sym.twelveData!;
   const hist = await cached(`td:${sym.id}:hist`, (at, now) => now - at < 30 * 60_000, () => fetchTwelveData(td, 5000));
-  const tail = await cached(`td:${sym.id}:tail`, nextCloseFresh(8_000), () => fetchTwelveData(td, 200));
+  const tail = await cached(`td:${sym.id}:tail`, tailFresh, () => fetchTwelveData(td, 60));
   const candles = mergeM5(hist, tail);
   // the tail refreshes once per candle; the live price comes from the free TradingView quote
-  const live = await cached(`live:${sym.id}`, (at, now) => now - at < 30_000, () => fetchLivePrice(sym.pair));
+  const live = await cached(`live:${sym.id}`, (at, now) => now - at < 15_000, () => fetchLivePrice(sym.pair));
   return {
     candles,
     livePrice: live?.price ?? candles[candles.length - 1].close,
@@ -163,7 +179,7 @@ async function loadYahoo(sym: CrtSymbol): Promise<CrtFeed> {
   );
   return cached(
     `yf:${sym.id}:feed`,
-    (at, now) => now - at < 60_000,
+    (at, now) => now - at < 30_000,
     async () => {
       const recent = await fetchYahoo(sym.pair.symbol, "5m", 1_000, "2d");
       // a bar stamped off the 5-minute grid is Yahoo's partial last bar: not a closed candle

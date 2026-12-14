@@ -218,6 +218,44 @@ export interface CrtStats {
   days: number;
 }
 
+/**
+ * What has to happen next for a trade on a watched range, with the levels the trade would
+ * use. Before the sweep the levels are projections; once swept they are the bot's own.
+ */
+export interface CrtPlanSide {
+  /** SELL when the range high is swept, BUY when the range low is swept */
+  direction: CrtDirection;
+  /** WAIT_SWEEP: price still inside; SWEEPING: beyond the level now, the M15 close decides;
+   *  WAIT_CONFIRM: swept and reclaimed, waiting for the M5 MSS / CISD close */
+  stage: "WAIT_SWEEP" | "SWEEPING" | "WAIT_CONFIRM";
+  /** range boundary price has to run through */
+  trigger: number;
+  /** live price to the trigger (0 once beyond it) */
+  distance: number;
+  sweepExtreme: number | null;
+  /** an M5 close beyond one of these (with a strong candle) confirms */
+  mss: number | null;
+  cisd: number | null;
+  entry: number;
+  sl: number;
+  tp: number;
+  tpLabel: string;
+  rr: number;
+  /** true while entry / stop are projections */
+  estimated: boolean;
+  /** why the bot would skip it at these levels, if it would */
+  warning: string | null;
+}
+
+export interface CrtPlan {
+  rangeTime: number;
+  rangeHigh: number;
+  rangeLow: number;
+  /** after this time the setup can no longer form (sweep window or confirmation window over) */
+  validUntil: number;
+  sides: CrtPlanSide[];
+}
+
 export interface CrtResult {
   instrument: Instrument;
   spread: number;
@@ -228,6 +266,8 @@ export interface CrtResult {
   setups: CrtSetup[];
   live: CrtSetup | null;
   watch: CrtWatch[];
+  /** trade plans for the watched ranges: swept-and-waiting first, then the range to watch */
+  plans: CrtPlan[];
   stats: CrtStats;
   sessionNow: SessionName;
   lossesToday: number;
@@ -375,6 +415,10 @@ interface Pending {
   r: number;
   s: number;
   extreme: number;
+  /** for a sweep still waiting on M5: the candle of the extreme and the levels to break */
+  e?: number;
+  mss?: number | null;
+  cisd?: number | null;
 }
 
 export function runCrt(
@@ -519,6 +563,29 @@ export function runCrt(
     };
   };
 
+  /**
+   * Take-profit for direction d from `entry` with `risk`: the opposite range boundary, a fixed R,
+   * or (liquidity mode) the nearest liquidity pool giving at least the minimum RR: the range
+   * boundary, unbroken M15 swing points of the last day up to bar `last`, the previous day high/low.
+   */
+  const targetFor = (d: 1 | -1, R: Bar, last: number, entry: number, risk: number, t: number) => {
+    const boundary = { p: d > 0 ? R.high : R.low, label: d > 0 ? "range high" : "range low" };
+    if (cfg.targetMode === "rr") return { p: entry + d * cfg.targetRR * risk, label: `fixed ${cfg.targetRR}R` };
+    if (cfg.targetMode !== "liquidity" || risk <= 0) return boundary;
+    const pools = [boundary];
+    for (let j = last - 2; j >= Math.max(0, last - 96); j--) {
+      const p = d > 0 ? bars[j].high : bars[j].low;
+      if (!(d > 0 ? sw15.hi[j] : sw15.lo[j]) || d * (p - boundary.p) <= 0) continue;
+      let taken = false;
+      for (let q = j + 1; q <= last && !taken; q++) taken = d > 0 ? bars[q].high >= p : bars[q].low <= p;
+      if (!taken) pools.push({ p, label: `M15 swing ${d > 0 ? "high" : "low"}` });
+    }
+    const pd = prevDay(t);
+    if (pd) pools.push({ p: d > 0 ? pd.high : pd.low, label: `previous day ${d > 0 ? "high" : "low"}` });
+    const ahead = pools.filter((x) => d * (x.p - entry) > 0).sort((a, b) => d * (a.p - b.p));
+    return ahead.find((x) => (d * (x.p - entry)) / risk >= cfg.minRR) ?? ahead[0] ?? boundary;
+  };
+
   const candidates: Candidate[] = [];
   const failed: { p: Pending; reason: string }[] = [];
   const waiting: Pending[] = [];
@@ -621,7 +688,7 @@ export function runCrt(
       }
     }
     if (k < 0) {
-      if (ranOut && !reason) waiting.push({ ...pick, extreme: X });
+      if (ranOut && !reason) waiting.push({ ...pick, extreme: X, e, mss, cisd });
       else
         failed.push({
           p: { ...pick, extreme: X },
@@ -675,26 +742,7 @@ export function runCrt(
     const sl = cd.extreme - d * buffer;
     const entry = cfg.entryMode === "retest" ? cd.levels[0] : c5[cd.ready].close;
     const risk = d * (entry - sl);
-    const boundary = { p: d > 0 ? R.high : R.low, label: d > 0 ? "range high" : "range low" };
-    let target = boundary;
-    if (cfg.targetMode === "rr") {
-      target = { p: entry + d * cfg.targetRR * risk, label: `fixed ${cfg.targetRR}R` };
-    } else if (cfg.targetMode === "liquidity" && risk > 0) {
-      // liquidity pools on the target side, nearest first: range boundary, then external
-      // liquidity (unbroken M15 swing points of the last day, previous day high/low)
-      const pools = [boundary];
-      for (let j = s - 2; j >= Math.max(0, s - 96); j--) {
-        const p = d > 0 ? bars[j].high : bars[j].low;
-        if (!(d > 0 ? sw15.hi[j] : sw15.lo[j]) || d * (p - boundary.p) <= 0) continue;
-        let taken = false;
-        for (let q = j + 1; q <= s && !taken; q++) taken = d > 0 ? bars[q].high >= p : bars[q].low <= p;
-        if (!taken) pools.push({ p, label: `M15 swing ${d > 0 ? "high" : "low"}` });
-      }
-      const pd = prevDay(S.time);
-      if (pd) pools.push({ p: d > 0 ? pd.high : pd.low, label: `previous day ${d > 0 ? "high" : "low"}` });
-      const ahead = pools.filter((x) => d * (x.p - entry) > 0).sort((a, b) => d * (a.p - b.p));
-      target = ahead.find((x) => (d * (x.p - entry)) / risk >= cfg.minRR) ?? ahead[0] ?? boundary;
-    }
+    const target = targetFor(d, R, s, entry, risk, S.time);
     const tp = target.p;
     const reward = d * (tp - entry);
     const rr = risk > 0 ? reward / risk : 0;
@@ -980,7 +1028,112 @@ export function runCrt(
   }
 
   const lastPrice = livePrice ?? formingM5?.close ?? c5[n5 - 1]?.close ?? 0;
+
+  // ---------- trade plans: "if price does X, this trade forms"
+
+  const plans: CrtPlan[] = [];
+  const lossesNow = lossesByDay.get(Math.floor(now / DAY)) ?? 0;
+  const aNow = n15 ? atr[n15 - 1] : 0;
+  const planSide = (d: 1 | -1, r: number, swept: Pending | null): CrtPlanSide => {
+    const R = bars[r];
+    const trigger = d > 0 ? R.low : R.high;
+    let extreme: number;
+    let mss: number | null = null;
+    let cisd: number | null = null;
+    let stage: CrtPlanSide["stage"];
+    if (swept) {
+      extreme = swept.extreme;
+      mss = swept.mss ?? null;
+      cisd = swept.cisd ?? null;
+      stage = "WAIT_CONFIRM";
+    } else {
+      // where price is in the forming M15 candle, including the live tick
+      const hiNow = Math.max(formingM15?.high ?? -Infinity, lastPrice);
+      const loNow = Math.min(formingM15?.low ?? Infinity, lastPrice);
+      const beyond = d > 0 ? loNow < R.low - eps(r) : hiNow > R.high + eps(r);
+      // a typical sweep runs about a quarter ATR past the level
+      extreme = beyond ? (d > 0 ? loNow : hiNow) : trigger - d * Math.max(eps(r), 0.25 * aNow);
+      stage = beyond ? "SWEEPING" : "WAIT_SWEEP";
+      // M5 structure that would have to break: the last confirmed M5 swing on the other side
+      for (let j = n5 - 3; j >= Math.max(0, n5 - 24); j--) {
+        if (d > 0 ? sw5.hi[j] : sw5.lo[j]) {
+          const lv = d > 0 ? c5[j].high : c5[j].low;
+          if (d * (lv - extreme) > 0) mss = lv;
+          break;
+        }
+      }
+      // CISD: open of the M5 run that is delivering price toward the level right now
+      const delivering = (c: Ohlc) => (d > 0 ? c.close < c.open : c.close > c.open);
+      let t0 = n5 - 1;
+      if (t0 >= 0 && delivering(c5[t0])) {
+        while (t0 - 1 >= 0 && delivering(c5[t0 - 1]) && n5 - t0 < 8) t0--;
+        if (d * (c5[t0].open - extreme) > 0) cisd = c5[t0].open;
+      }
+    }
+    // the first level price closes through is the nearer one: that is the retest entry
+    const levels = [mss, cisd].filter((x): x is number => x !== null && d * (x - extreme) > 0);
+    const entry = levels.length ? (d > 0 ? Math.min(...levels) : Math.max(...levels)) : (R.high + R.low) / 2;
+    const sl = extreme - d * (spread + 0.05 * aNow);
+    const risk = d * (entry - sl);
+    const target = targetFor(d, R, n15 - 1, entry, risk, now);
+    const rr = risk > 0 ? (d * (target.p - entry)) / risk : 0;
+    const warning =
+      d * (target.p - entry) <= 0
+        ? "no room to the target from here"
+        : rr < cfg.minRR
+          ? `RR ≈ ${rr.toFixed(2)} is below your minimum ${cfg.minRR}: the bot skips it unless the levels improve`
+          : risk > 2.5 * aNow
+            ? `stop would be ${(risk / aNow).toFixed(1)}× ATR wide: too wide, skipped`
+            : live
+              ? "a CRT trade is already running: one trade at a time"
+              : lossesNow >= cfg.maxDailyLosses
+                ? `daily loss limit (${cfg.maxDailyLosses}) reached`
+                : cfg.sessionFilter && !swept && crtSession(now) === "Off-session"
+                  ? "outside London / New York now: a sweep before the session opens is skipped"
+                  : null;
+    return {
+      direction: d > 0 ? "BUY" : "SELL",
+      stage,
+      trigger,
+      distance: stage === "WAIT_SWEEP" ? Math.max(0, d > 0 ? lastPrice - trigger : trigger - lastPrice) : 0,
+      sweepExtreme: stage === "WAIT_SWEEP" ? null : extreme,
+      mss,
+      cisd,
+      entry,
+      sl,
+      tp: target.p,
+      tpLabel: target.label,
+      rr,
+      estimated: !swept,
+      warning,
+    };
+  };
+  for (const p of waiting) {
+    const R = bars[p.r];
+    const confirmBy = (p.e !== undefined ? c5[p.e].time : bars[p.s].time + M15) + (cfg.confirmWindow + 1) * M5;
+    plans.push({
+      rangeTime: R.time,
+      rangeHigh: R.high,
+      rangeLow: R.low,
+      validUntil: confirmBy,
+      sides: [planSide(p.d, p.r, p)],
+    });
+  }
+  for (const w of watch) {
+    if (w.stage !== "RANGE") continue;
+    const r = bars.findIndex((b) => b.time === w.rangeTime);
+    if (r < 0) continue;
+    plans.push({
+      rangeTime: w.rangeTime,
+      rangeHigh: w.rangeHigh,
+      rangeLow: w.rangeLow,
+      validUntil: w.rangeTime + (cfg.maxWait + 1) * M15,
+      sides: [planSide(-1, r, null), planSide(1, r, null)],
+    });
+  }
+
   return {
+    plans,
     instrument,
     spread,
     m5: c5,

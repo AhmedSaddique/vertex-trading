@@ -60,7 +60,7 @@ export async function GET(request: NextRequest) {
       return { time: c.time, open: r(c.open), high: r(c.high), low: r(c.low), close: r(c.close) };
     };
 
-    return Response.json({
+    const base = {
       symbol: { id: sym.id, label: sym.label, note: crtSourceNote(sym) },
       symbols,
       serverTime: now,
@@ -68,18 +68,31 @@ export async function GET(request: NextRequest) {
       instrument,
       spread: res.spread,
       priceSource: feed.priceSource,
-      m5: res.m5.slice(-1500).map(round),
-      m15: res.m15.slice(-2000).map(round),
+      lastPrice: res.lastPrice,
+      /** open time of the newest closed M5 candle: shows how fresh the feed is */
+      lastClosedM5: res.m5.length ? res.m5[res.m5.length - 1].time : null,
+      plans: res.plans,
       formingM5: res.formingM5,
       formingM15: res.formingM15,
-      setups,
       live: res.live,
       watch: res.watch,
       stats: res.stats,
       sessionNow: res.sessionNow,
       lossesToday: res.lossesToday,
       atr15: res.atr15,
-      lastPrice: res.lastPrice,
+    };
+
+    // light response for the 15-second refresh: no candles, only the latest trades
+    if (params.get("view") === "live") {
+      const trades = res.setups.filter((s) => TRADED.has(s.status)).slice(-25);
+      return Response.json({ ...base, setups: trades });
+    }
+
+    return Response.json({
+      ...base,
+      m5: res.m5.slice(-1500).map(round),
+      m15: res.m15.slice(-2000).map(round),
+      setups,
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Feed error";

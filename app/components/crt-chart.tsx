@@ -1,6 +1,6 @@
 "use client";
 
-import { PointerEvent as ReactPointerEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, PointerEvent as ReactPointerEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Ohlc as Candle } from "@/lib/crt-bot";
 import { crtSession, CrtSetup, CrtWatch } from "@/lib/crt-bot";
 
@@ -66,7 +66,7 @@ function firstAtOrAfter(data: Candle[], t: number) {
   return lo;
 }
 
-export default function CrtChart(p: CrtChartProps) {
+function CrtChart(p: CrtChartProps) {
   const [tf, setTf] = useState<Tf>("M5");
   const [count, setCount] = useState(144);
   const [offset, setOffset] = useState(0);
@@ -604,3 +604,6 @@ export default function CrtChart(p: CrtChartProps) {
     </div>
   );
 }
+
+// the dashboard re-renders on every poll: only redraw when the chart inputs change
+export default memo(CrtChart);
