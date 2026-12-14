@@ -207,10 +207,37 @@ windows par no-crash + selectivity + SL/TP levels ki sanity, aur vision layer ka
 reply-parsing (fenced/prose-wrapped JSON), result normalising aur Gemini schema
 conversion.
 
+## 8) CRT Bot (`/crt`) — Gold & Forex
+
+Dashboard par **🎯 CRT Bot** button. Yeh "CRT M15 Gold Trading Guide" wala bot hai
+(M15 range + M5 confirmation), har step guide ke mutabiq:
+
+1. Complete M15 candle = range (wick high / wick low). Bohat chhoti ya bohat bari
+   range (M15 ATR ke 0.5× se kam ya 3× se zyada) skip.
+2. Agle 3 M15 candles mein ek side ka sweep, aur wohi M15 candle wapas range ke andar
+   close (reclaim). Baad mein M15 close bahar ho gaya to setup cancel.
+3. M5 par displacement (body ≥ 1.5× average) + MSS (sweep se pehle wale M5 swing ke
+   paar close) ya CISD (sweep tak le jaane wali candles ke open ke paar close).
+4. Entry broken level ke retest par (limit, 30 min valid) ya market; SL sweep extreme
+   ke paar + spread + 0.05 ATR; TP qareeb tareen liquidity jo minimum RR de (range ki
+   doosri side, M15 swing, previous day high/low).
+5. Skip: RR kam, SL 2.5 ATR se bara, London/New York (local 07:00–12:00) se bahar,
+   daily loss limit, pehle se trade chal raha ho.
+6. Score /10 → grade A/B/C. Chart, checklist, lot size, backtest, journal (CSV),
+   sound + Telegram alerts (`POST /api/crt/notify`).
+
+**Data:** Gold ke liye `.env.local` mein `TWELVEDATA_API_KEY` ho to real-time
+XAU/USD (free plan kaafi hai, ~300 credits/din). Key na ho to GC=F futures (Yahoo par
+~10 minute delay) spot par anchor karke — setups late aayenge. Forex Yahoo se
+real-time, key nahi chahiye. Bot sirf alert deta hai, order khud nahi lagata, aur
+news calendar nahi dekhta — high-impact USD news khud check karein.
+
 ## API endpoints
 
 | Route | Kya deta hai |
 |-------|--------------|
+| `GET /api/crt?symbol=XAUUSD` | CRT bot: M5/M15 candles, setups, live state, backtest |
+| `POST /api/crt/notify` | CRT alert Telegram par (ya console) |
 | `GET /api/signals` | sab pairs ka scan (dashboard) |
 | `GET /api/scan` | scan + Telegram alerts (cron-friendly) |
 | `GET /api/market/[asset]` | live snapshot + TradingView ratings |
@@ -241,7 +268,12 @@ lib/vision/anthropic.ts       — Anthropic Claude adapter
 lib/vision/index.ts           — provider selection
 lib/structure.ts              — swings, BOS/CHoCH, bias, ATR
 lib/smc.ts                    — order blocks, FVG, liquidity, premium/discount, OTE
-lib/crt.ts                    — Candle Range Theory
+lib/crt.ts                    — Candle Range Theory (4H, scanner ke liye)
+lib/crt-bot.ts                — CRT bot engine: M15 range, sweep+reclaim, M5 MSS/CISD, backtest
+lib/crt-feed.ts               — CRT ke M5 candles (Twelve Data gold / Yahoo forex)
+app/crt/page.tsx              — CRT bot page
+app/components/crt-dashboard.tsx — bot status, checklist, backtest, journal, settings
+app/components/crt-chart.tsx  — SVG chart: range box, sweep, MSS/CISD, position box
 lib/candles.ts                — candlestick patterns
 lib/patterns.ts               — double top/bottom
 lib/signals.ts                — confluence engine + entry/SL/TP

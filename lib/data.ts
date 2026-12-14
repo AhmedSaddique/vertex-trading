@@ -61,9 +61,15 @@ const YF_RANGE: Record<string, string> = {
 // instead of a blank chart.
 const YF_HOSTS = ["query1.finance.yahoo.com", "query2.finance.yahoo.com"];
 
-export async function fetchYahoo(symbol: string, interval: string, limit = 300): Promise<Candle[]> {
+export async function fetchYahoo(
+  symbol: string,
+  interval: string,
+  limit = 300,
+  /** override the history window, e.g. "60d" for 5m (Yahoo serves up to 60 days of 5m bars) */
+  rangeOverride?: string,
+): Promise<Candle[]> {
   const yfInterval = interval === "4h" ? "1h" : interval;
-  const range = YF_RANGE[interval] ?? "1mo";
+  const range = rangeOverride ?? YF_RANGE[interval] ?? "1mo";
 
   let result: {
     timestamp?: number[];
@@ -212,7 +218,7 @@ export interface Anchor {
 }
 
 /** Work out the shift from the candle feed onto the live/spot feed. */
-async function resolveAnchor(pair: PairConfig, reference: number): Promise<Anchor> {
+export async function resolveAnchor(pair: PairConfig, reference: number): Promise<Anchor> {
   const live = await fetchLivePrice(pair);
 
   if (!pair.spotSymbol) {
@@ -249,7 +255,7 @@ async function resolveAnchor(pair: PairConfig, reference: number): Promise<Ancho
 }
 
 /** Shift every OHLC value by `offset`. Volume and timestamps are untouched. */
-function shiftCandles(candles: Candle[], offset: number): Candle[] {
+export function shiftCandles(candles: Candle[], offset: number): Candle[] {
   if (!offset) return candles;
   return candles.map((c) => ({
     ...c,

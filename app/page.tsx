@@ -71,6 +71,12 @@ export default function Dashboard() {
                   📈 {m.short}
                 </Link>
               ))}
+              <Link
+                href="/crt"
+                className="rounded-lg border border-sky-700/60 bg-sky-950/40 px-3 py-2 font-medium text-sky-300 transition hover:bg-sky-900/40"
+              >
+                🎯 CRT Bot
+              </Link>
             </nav>
             <button
               onClick={load}
